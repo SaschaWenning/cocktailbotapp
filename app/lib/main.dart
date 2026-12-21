@@ -1,4 +1,5 @@
 import 'drink_previews.dart';
+import 'pump_ingredient_picker.dart';
 //noinspection SpellCheckingInspection
 // spellchecker:disable
 import 'dart:async';
@@ -14744,26 +14745,33 @@ class _PumpCalibrationCardState extends State<PumpCalibrationCard> {
       )
       .firstOrNull;
 
-  List<DropdownMenuItem<String?>> _ingredientItems() => [
-        const DropdownMenuItem(value: null, child: T('Nicht zugeordnet')),
+  List<PumpIngredientOption> _ingredientOptions() => [
+        PumpIngredientOption(id: null, name: tr('Nicht zugeordnet')),
         ...widget.store.ingredients.map((ingredient) {
           final other = _otherPumpForIngredient(ingredient.id);
           final duplicateAllowed = widget.store.commercialLicenseActive ||
               other == null ||
               widget.pump.ingredientId == ingredient.id;
-          final suffix =
-              other == null ? '' : ' · ${tr('Pumpe')} ${other.number}';
-
-          return DropdownMenuItem<String?>(
-            value: ingredient.id,
+          return PumpIngredientOption(
+            id: ingredient.id,
+            name: widget.store.displayIngredientName(ingredient),
             enabled: duplicateAllowed,
-            child: Text(
-              '${widget.store.displayIngredientName(ingredient)}$suffix',
-              overflow: TextOverflow.ellipsis,
-            ),
+            subtitle: other == null ? null : '${tr('Pumpe')} ${other.number}',
           );
         }),
       ];
+
+  Future<void> _chooseIngredient() async {
+    final selection = await choosePumpIngredient(
+      context: context,
+      options: _ingredientOptions(),
+      selectedId: widget.pump.ingredientId,
+      translate: tr,
+    );
+    if (!mounted || selection == null ||
+        selection.id == widget.pump.ingredientId) return;
+    await _setIngredient(selection.id);
+  }
 
   Future<void> _setIngredient(String? ingredientId) async {
     if (ingredientId != null && !widget.store.commercialLicenseActive) {
@@ -14814,11 +14822,26 @@ class _PumpCalibrationCardState extends State<PumpCalibrationCard> {
         child: Column(
           children: [
     const SizedBox(height: 12),
-    DropdownButtonFormField<String?>(
-      initialValue: widget.pump.ingredientId,
-      decoration: InputDecoration(labelText: tr('Zutat')),
-      items: _ingredientItems(),
-      onChanged: _setIngredient,
+    Semantics(
+      button: true,
+      child: InkWell(
+        key: ValueKey('pump-ingredient-${widget.pump.number}'),
+        onTap: _chooseIngredient,
+        borderRadius: BorderRadius.circular(8),
+        child: InputDecorator(
+          decoration: InputDecoration(labelText: tr('Zutat')),
+          child: Row(children: [
+            Expanded(child: Text(
+              widget.pump.ingredientId == null
+                  ? tr('Nicht zugeordnet')
+                  : widget.store.displayIngredientNameById(widget.pump.ingredientId),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            )),
+            const Icon(Icons.arrow_drop_down),
+          ]),
+        ),
+      ),
     ),
     if (widget.store.commercialLicenseActive &&
         widget.pump.ingredientId != null &&
