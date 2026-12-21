@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'touch_interaction.dart';
 
 class PumpIngredientOption {
   const PumpIngredientOption({
@@ -25,6 +26,7 @@ Future<PumpIngredientSelection?> choosePumpIngredient({
   required List<PumpIngredientOption> options,
   required String? selectedId,
   required String Function(String) translate,
+  String? title,
 }) => showDialog<PumpIngredientSelection>(
   context: context,
   barrierDismissible: false,
@@ -32,6 +34,7 @@ Future<PumpIngredientSelection?> choosePumpIngredient({
     options: options,
     selectedId: selectedId,
     translate: translate,
+    title: title,
   ),
 );
 
@@ -40,11 +43,13 @@ class _PumpIngredientDialog extends StatefulWidget {
     required this.options,
     required this.selectedId,
     required this.translate,
+    this.title,
   });
 
   final List<PumpIngredientOption> options;
   final String? selectedId;
   final String Function(String) translate;
+  final String? title;
 
   @override
   State<_PumpIngredientDialog> createState() => _PumpIngredientDialogState();
@@ -76,7 +81,7 @@ class _PumpIngredientDialogState extends State<_PumpIngredientDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                widget.translate('Zutat'),
+                widget.title ?? widget.translate('Zutat'),
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 12),
@@ -106,25 +111,27 @@ class _PumpIngredientDialogState extends State<_PumpIngredientDialog> {
                           itemCount: visible.length,
                           itemBuilder: (_, index) {
                             final option = visible[index];
-                            return ListTile(
-                              key: ValueKey(
-                                'pump-ingredient-option-${option.id}',
-                              ),
-                              title: Text(option.name),
-                              subtitle: option.subtitle == null
-                                  ? null
-                                  : Text(option.subtitle!),
-                              selected: option.id == widget.selectedId,
-                              enabled: option.enabled,
-                              trailing: option.id == widget.selectedId
-                                  ? const Icon(Icons.check)
-                                  : null,
+                            return DeliberateTap(
                               onTap: option.enabled
                                   ? () => Navigator.pop(
                                       context,
                                       PumpIngredientSelection(option.id),
                                     )
                                   : null,
+                              child: ListTile(
+                                key: ValueKey(
+                                  'pump-ingredient-option-${option.id}',
+                                ),
+                                title: Text(option.name),
+                                subtitle: option.subtitle == null
+                                    ? null
+                                    : Text(option.subtitle!),
+                                selected: option.id == widget.selectedId,
+                                enabled: option.enabled,
+                                trailing: option.id == widget.selectedId
+                                    ? const Icon(Icons.check)
+                                    : null,
+                              ),
                             );
                           },
                         ),

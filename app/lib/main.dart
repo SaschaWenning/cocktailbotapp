@@ -1,3 +1,4 @@
+import 'touch_interaction.dart';
 import 'drink_previews.dart';
 import 'pump_ingredient_picker.dart';
 //noinspection SpellCheckingInspection
@@ -97,7 +98,7 @@ class _CocktailMachineAppState extends State<CocktailMachineApp> {
     // Solange die Popup-Tastatur aktiv ist, ist ein fehlender primärer Fokus
     // beabsichtigt. Das Popup bleibt offen, bis "Fertig"/"Schließen" gedrückt
     // oder ein anderes Eingabefeld angetippt wird.
-    if (_virtualKeyboardVisible && _activeEditable != null) {
+    if (_virtualKeyboardVisible && _activeEditable?.mounted == true) {
       return;
     }
 
@@ -299,7 +300,7 @@ class _CocktailMachineAppState extends State<CocktailMachineApp> {
         darkTheme: buildTheme(Brightness.dark, store.appColors),
         home: StartupLicenseGate(store: store),
         builder: (context, child) {
-          return Stack(
+          return TouchInteractionScope(child: Stack(
             children: [
               Positioned.fill(
                 child: CocktailBotThemeBackground(colors: store.appColors),
@@ -312,7 +313,7 @@ class _CocktailMachineAppState extends State<CocktailMachineApp> {
                   left: 0,
                   right: 0,
                   bottom: 0,
-                  child: _CocktailBotVirtualKeyboardLayer(
+                  child: CocktailBotVirtualKeyboard(
                     colors: store.appColors,
                     numeric: _activeKeyboardIsNumeric,
                     shift: _virtualKeyboardShift,
@@ -336,15 +337,15 @@ class _CocktailMachineAppState extends State<CocktailMachineApp> {
                   ),
                 ),
             ],
-          );
+          ));
         },
       ),
     );
   }
 }
 
-class _CocktailBotVirtualKeyboardLayer extends StatelessWidget {
-  const _CocktailBotVirtualKeyboardLayer({
+class CocktailBotVirtualKeyboard extends StatelessWidget {
+  const CocktailBotVirtualKeyboard({
     required this.colors,
     required this.numeric,
     required this.shift,
@@ -735,8 +736,9 @@ class _VirtualKeyboardKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final highlight = accent;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return DeliberateTap(
+      key: ValueKey('virtual-key-$label'),
+      label: label,
       onTap: onTap,
       child: Container(
         alignment: Alignment.center,
@@ -3157,6 +3159,96 @@ String appText(AppLanguage language, String key) {
 }
 
 String tr(String text) => appText(_activeAppLanguage, text);
+
+/// Persistent selection dialog used throughout the touch interface.
+class TouchDropdownField<T> extends StatefulWidget {
+  const TouchDropdownField({super.key, this.initialValue, this.value,
+    required this.items, required this.onChanged,
+    this.decoration = const InputDecoration(), this.isExpanded = true});
+
+  final T? initialValue;
+  final T? value;
+  final List<DropdownMenuItem<T>>? items;
+  final ValueChanged<T?>? onChanged;
+  final InputDecoration decoration;
+  final bool isExpanded;
+
+  @override
+  State<TouchDropdownField<T>> createState() => _TouchDropdownFieldState<T>();
+}
+
+String _touchOptionText(Widget child) {
+  if (child is T) return tr(child.data);
+  if (child is Text) return child.data ?? child.textSpan?.toPlainText() ?? '';
+  if (child is RichText) return child.text.toPlainText();
+  if (child is Flex) return child.children.map(_touchOptionText).where((s) => s.isNotEmpty).join(' ');
+  if (child is Flexible) return _touchOptionText(child.child);
+  if (child is Padding) return _touchOptionText(child.child!);
+  if (child is Container && child.child != null) return _touchOptionText(child.child!);
+  return '';
+}
+
+class _TouchDropdownFieldState<T> extends State<TouchDropdownField<T>> {
+  T? _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.initialValue ?? widget.value;
+  }
+
+  @override
+  void didUpdateWidget(TouchDropdownField<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != oldWidget.value || widget.initialValue != oldWidget.initialValue) {
+      _selected = widget.initialValue ?? widget.value;
+    }
+  }
+
+  String _label(DropdownMenuItem<T> option) {
+    final text = _touchOptionText(option.child);
+    return text.isEmpty ? '${option.value ?? ''}' : text;
+  }
+
+  Future<void> _open() async {
+    final options = List<DropdownMenuItem<T>>.of(widget.items ?? []);
+    if (widget.onChanged == null || options.isEmpty) return;
+    final current = options.indexWhere((option) => option.value == _selected);
+    final selection = await choosePumpIngredient(
+      context: context,
+      selectedId: current < 0 ? null : '$current',
+      title: widget.decoration.labelText ?? tr('Auswählen'),
+      translate: tr,
+      options: [for (var i = 0; i < options.length; i++)
+        PumpIngredientOption(id: '$i', name: _label(options[i]), enabled: options[i].enabled)],
+    );
+    if (!mounted || selection == null || widget.onChanged == null) return;
+    final choice = options[int.parse(selection.id!)];
+    if (!choice.enabled) return;
+    setState(() => _selected = choice.value);
+    choice.onTap?.call();
+    widget.onChanged!(choice.value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = (widget.items ?? []).where((item) => item.value == _selected).firstOrNull;
+    final enabled = widget.onChanged != null && widget.items?.isNotEmpty == true;
+    return DeliberateTap(
+      label: widget.decoration.labelText,
+      onTap: enabled ? _open : null,
+      child: InputDecorator(
+        decoration: widget.decoration.copyWith(enabled: enabled),
+        isEmpty: selected == null,
+        child: Row(children: [
+          Expanded(child: Text(selected == null ? '' : _label(selected),
+              maxLines: 1, overflow: TextOverflow.ellipsis)),
+          const Icon(Icons.arrow_drop_down),
+        ]),
+      ),
+    );
+  }
+}
 
 class T extends StatelessWidget {
   const T(
@@ -8595,6 +8687,27 @@ class RecipeOverview extends StatefulWidget {
 class _RecipeOverviewState extends State<RecipeOverview> {
   int pageIndex = 0;
   final _scrollController = ScrollController();
+  Timer? _tapCooldown;
+  bool _scrolling = false;
+  bool _afterScroll = false;
+
+  bool _watchScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification || notification is ScrollUpdateNotification) {
+      _scrolling = true;
+      _afterScroll = true;
+      _tapCooldown?.cancel();
+    } else if (notification is ScrollEndNotification) {
+      _scrolling = false;
+      _tapCooldown?.cancel();
+      _tapCooldown = Timer(const Duration(milliseconds: 300), () => _afterScroll = false);
+    }
+    return false;
+  }
+
+  void _openAfterTap(Recipe recipe, String fallback) {
+    if (!_scrolling && !_afterScroll) widget.onOpenRecipe(recipe, fallback);
+  }
 
   void _changePage(int page) {
     setState(() => pageIndex = page);
@@ -8603,6 +8716,7 @@ class _RecipeOverviewState extends State<RecipeOverview> {
 
   @override
   void dispose() {
+    _tapCooldown?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
@@ -8627,7 +8741,9 @@ class _RecipeOverviewState extends State<RecipeOverview> {
     final visible = data.sublist(start, end);
 
     return SafeArea(
-      child: CustomScrollView(
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _watchScroll,
+        child: CustomScrollView(
         controller: _scrollController,
         slivers: [
           SliverPadding(
@@ -8695,7 +8811,8 @@ class _RecipeOverviewState extends State<RecipeOverview> {
                         store: store,
                         recipe: visible[i],
                         index: start + i,
-                        onOpenRecipe: widget.onOpenRecipe,
+                        onOpenRecipe: _openAfterTap,
+                        key: ValueKey(visible[i].id),
                       ),
                       childCount: visible.length,
                     ),
@@ -8737,7 +8854,7 @@ class _RecipeOverviewState extends State<RecipeOverview> {
               ),
             ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -8850,7 +8967,7 @@ class RecipeCard extends StatelessWidget {
         ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: DeliberateTap(
         onTap: () => onOpenRecipe(
           recipe,
           drinkAssets[index % drinkAssets.length],
@@ -12174,7 +12291,7 @@ class _RentalModePageState extends State<RentalModePage> {
                     ),
                   ],
                   const SizedBox(height: 8),
-                  DropdownButtonFormField<int>(
+                  TouchDropdownField<int>(
                     value: unlockMinutes,
                     decoration: InputDecoration(
                       labelText: tr('Entsperrdauer'),
@@ -12254,7 +12371,7 @@ class _RentalModePageState extends State<RentalModePage> {
                             const SizedBox(width: 10),
                             SizedBox(
                               width: 175,
-                              child: DropdownButtonFormField<RentalSettingAccess>(
+                              child: TouchDropdownField<RentalSettingAccess>(
                                 value: value,
                                 isExpanded: true,
                                 decoration: const InputDecoration(
@@ -12490,7 +12607,7 @@ class _CocktailDisplaySettingsPageState
                     ],
                   ),
                   const SizedBox(height: 18),
-                  DropdownButtonFormField<RecipeSortMode>(
+                  TouchDropdownField<RecipeSortMode>(
                     value: widget.store.recipeSortMode,
                     decoration: InputDecoration(
                       labelText: widget.store.t('Automatische Sortierung'),
@@ -12542,7 +12659,7 @@ class _CocktailDisplaySettingsPageState
                     ),
                   ),
                   const SizedBox(height: 14),
-                  DropdownButtonFormField<DrinkCategory>(
+                  TouchDropdownField<DrinkCategory>(
                     value: selectedCategory,
                     decoration: InputDecoration(
                       labelText: widget.store.t('Liste auswählen'),
@@ -13337,7 +13454,7 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
               padding: const EdgeInsets.all(16),
               child: Column(
                 children: [
-                  DropdownButtonFormField<AppColorSlot>(
+                  TouchDropdownField<AppColorSlot>(
                     initialValue: slot,
                     decoration: InputDecoration(
                       labelText: tr('Farbe bearbeiten'),
@@ -13474,7 +13591,7 @@ class LanguageSettingsPage extends StatelessWidget {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: DropdownButtonFormField<AppLanguage>(
+              child: TouchDropdownField<AppLanguage>(
                 initialValue: store.appLanguage,
                 decoration: InputDecoration(
                   labelText: store.t('languageSelect'),
@@ -13597,7 +13714,7 @@ class _HardwareDriverCardState extends State<HardwareDriverCard> {
                 ? 'Wähle Relais oder deine MOSFET-Platine. Standard: bisherige Relaissteuerung.'
                 : 'Wähle 24 oder 240 LEDs über die Platine oder die bisherige Beleuchtung über Pico 2.'),
             const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
+            TouchDropdownField<String>(
               key: ValueKey('$field-$selected'),
               initialValue: selected,
               isExpanded: true,
@@ -13825,7 +13942,7 @@ class _LedSettingsPageState extends State<LedSettingsPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<LedIdleMode>(
+                  TouchDropdownField<LedIdleMode>(
                     initialValue: mode,
                     decoration: InputDecoration(
                       labelText: tr('Modus'),
@@ -16270,7 +16387,7 @@ class _ServingSizesPageState extends State<ServingSizesPage> {
               style: const TextStyle(color: Color(0xFF9CA7B1)),
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<double>(
+            TouchDropdownField<double>(
               key: ValueKey('$title-$defaultSize-${selectableDefaults.join(',')}'),
               initialValue: selectableDefaults.contains(defaultSize)
                   ? defaultSize
@@ -19310,7 +19427,7 @@ class _PartyCardsPageState extends State<PartyCardsPage> {
                             ),
                             SizedBox(
                               width: 130,
-                              child: DropdownButtonFormField<CocktailPopularity>(
+                              child: TouchDropdownField<CocktailPopularity>(
                                 value: recipePopularity,
                                 decoration: InputDecoration(
                                   labelText: tr('Beliebtheit'),
@@ -19647,7 +19764,7 @@ class _PartyPlannerPageState extends State<PartyPlannerPage> {
                       onChanged: (_) => setState(() {}),
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
+                    TouchDropdownField<String>(
                       value: selectedCard?.id,
                       decoration: InputDecoration(labelText: tr('Partykarte')),
                       items: cards
@@ -20087,7 +20204,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
+                    TouchDropdownField<String>(
                       value: selectedCard?.id,
                       decoration: InputDecoration(labelText: tr('Partykarte')),
                       items: cards
@@ -21069,7 +21186,7 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
             ),
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField(
+          TouchDropdownField(
             initialValue: category,
             decoration: InputDecoration(labelText: tr('Kategorie')),
             items: DrinkCategory.values
@@ -21144,7 +21261,7 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
                 padding: const EdgeInsets.all(14),
                 child: Column(
                   children: [
-                    DropdownButtonFormField(
+                    TouchDropdownField(
                       initialValue: p.ingredientId,
                       decoration: InputDecoration(labelText: tr('Zutat')),
                       items: widget.store.ingredients
