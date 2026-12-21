@@ -1,4 +1,5 @@
 import 'touch_interaction.dart';
+import 'preview_image_cache.dart';
 import 'drink_previews.dart';
 import 'pump_ingredient_picker.dart';
 //noinspection SpellCheckingInspection
@@ -12,6 +13,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
@@ -959,10 +962,10 @@ class CocktailBotThemeBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IgnorePointer(
-      child: CustomPaint(
+      child: RepaintBoundary(child: CustomPaint(
         painter: _CocktailBotThemeBackgroundPainter(colors),
         child: const SizedBox.expand(),
-      ),
+      )),
     );
   }
 }
@@ -3298,29 +3301,36 @@ Widget cocktailImage(
   BoxFit fit = BoxFit.cover,
   int decodeWidth = 768,
   bool preview = false,
+  MachineStore? store,
 }) {
   final displayImage = preview ? drinkPreviews[image] ?? image : image;
   final displayFallback = preview
       ? drinkPreviews[fallbackAsset] ?? fallbackAsset
       : fallbackAsset;
-  Widget fallback() => Image.asset(displayFallback, fit: fit, cacheWidth: decodeWidth);
+  Widget fallback() => Image.asset(displayFallback, fit: fit, cacheWidth: decodeWidth, filterQuality: preview ? FilterQuality.low : FilterQuality.medium);
 
   if (image.startsWith('assets/')) {
     return Image.asset(
       displayImage,
       fit: fit,
       cacheWidth: decodeWidth,
+      filterQuality: preview ? FilterQuality.low : FilterQuality.medium,
       errorBuilder: (_, __, ___) => fallback(),
     );
   }
 
   if (image.startsWith('data:image/')) {
+    if (preview && store != null) {
+      return _EmbeddedPreviewImage(source: image, store: store,
+          fallbackAsset: displayFallback, fit: fit);
+    }
     try {
       final bytes = _imageBytesCache.decode(image);
       return Image.memory(
         bytes,
         fit: fit,
         cacheWidth: decodeWidth,
+      filterQuality: preview ? FilterQuality.low : FilterQuality.medium,
         errorBuilder: (_, __, ___) => fallback(),
       );
     } catch (_) {
@@ -3332,7 +3342,47 @@ Widget cocktailImage(
     image,
     fit: fit,
     cacheWidth: decodeWidth,
+    filterQuality: preview ? FilterQuality.low : FilterQuality.medium,
     errorBuilder: (_, __, ___) => fallback(),
+  );
+}
+
+class _EmbeddedPreviewImage extends StatefulWidget {
+  const _EmbeddedPreviewImage({required this.source, required this.store,
+    required this.fallbackAsset, required this.fit});
+  final String source;
+  final MachineStore store;
+  final String fallbackAsset;
+  final BoxFit fit;
+  @override
+  State<_EmbeddedPreviewImage> createState() => _EmbeddedPreviewImageState();
+}
+
+class _EmbeddedPreviewImageState extends State<_EmbeddedPreviewImage> {
+  late Future<Uint8List> _preview;
+  @override
+  void initState() {
+    super.initState();
+    _preview = widget.store.previewImages.load(widget.source);
+  }
+  @override
+  void didUpdateWidget(_EmbeddedPreviewImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source || oldWidget.store != widget.store) {
+      _preview = widget.store.previewImages.load(widget.source);
+    }
+  }
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: _preview,
+    builder: (context, snapshot) {
+      if (snapshot.hasData) return Image.memory(snapshot.data!, fit: widget.fit,
+          cacheWidth: 320, filterQuality: FilterQuality.low);
+      if (snapshot.hasError) return cocktailImage(widget.source,
+          fallbackAsset: widget.fallbackAsset, fit: widget.fit, decodeWidth: 320);
+      return ColoredBox(color: widget.store.appColors.cardColor,
+          child: const Center(child: Icon(Icons.local_bar, color: Color(0xFF89917F))));
+    },
   );
 }
 
@@ -3858,6 +3908,15 @@ class PaymentStatusResult {
 class MachineStore extends ChangeNotifier {
   MachineStore({http.Client? client}) : _client = client ?? http.Client();
   final http.Client _client;
+  late final previewImages = PreviewImageCache(optimize: (bytes) async {
+    final response = await _client.post(
+      _apiUri('/api/images/optimize').replace(queryParameters: {'preview': '1'}),
+      headers: {..._apiHeaders(), 'Content-Type': 'application/octet-stream'},
+      body: bytes,
+    ).timeout(const Duration(seconds: 15));
+    if (response.statusCode != 200) throw Exception('Bildvorschau nicht verfügbar');
+    return response.bodyBytes;
+  });
   String? _lastSubmittedJobId;
   Map<String, String> _lastSyncedFields = {};
   bool _sharedSyncFailed = false;
@@ -8691,10 +8750,33 @@ class RecipeOverview extends StatefulWidget {
 
 class _RecipeOverviewState extends State<RecipeOverview> {
   int pageIndex = 0;
+  int _warmEpoch = 0;
   final _scrollController = ScrollController();
   Timer? _tapCooldown;
   bool _scrolling = false;
   bool _afterScroll = false;
+
+  Future<void> _warmPage(List<Recipe> recipes, int start, int epoch) async {
+    final seen = <String>{};
+    for (var i = 0; i < recipes.length && seen.length < 48; i++) {
+      final source = recipes[i].imagePath ?? drinkAssets[(start + i) % drinkAssets.length];
+      if (!seen.add(source)) continue;
+      if (!mounted || epoch != _warmEpoch || _scrolling || _afterScroll) return;
+      try {
+        await SchedulerBinding.instance.scheduleTask<void>(() async {
+          if (!mounted || epoch != _warmEpoch || _scrolling || _afterScroll) return;
+          if (source.startsWith('assets/')) {
+            await precacheImage(ResizeImage(AssetImage(drinkPreviews[source] ?? source),
+                width: 320), context);
+          } else if (source.startsWith('data:image/')) {
+            await widget.store.previewImages.load(source);
+          }
+        }, Priority.idle);
+      } catch (_) {
+        // The visible card handles missing previews and keeps a fallback.
+      }
+    }
+  }
 
   bool _watchScroll(ScrollNotification notification) {
     if (notification.depth != 0) return false;
@@ -8744,6 +8826,13 @@ class _RecipeOverviewState extends State<RecipeOverview> {
     final start = safePageIndex * perPage;
     final end = (start + perPage).clamp(0, data.length).toInt();
     final visible = data.sublist(start, end);
+    final cardData = <Recipe, RecipeCardData>{};
+    final epoch = ++_warmEpoch;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Web decoding has a distinct first-display cost; native image codecs
+      // already honor decode sizes and need no extra prefetch queue.
+      if (kIsWeb && mounted && epoch == _warmEpoch) unawaited(_warmPage(visible, start, epoch));
+    });
 
     return SafeArea(
       child: NotificationListener<ScrollNotification>(
@@ -8818,6 +8907,8 @@ class _RecipeOverviewState extends State<RecipeOverview> {
                         index: start + i,
                         onOpenRecipe: _openAfterTap,
                         key: ValueKey(visible[i].id),
+                        data: cardData.putIfAbsent(visible[i],
+                            () => RecipeCardData.fromStore(store, visible[i])),
                       ),
                       childCount: visible.length,
                     ),
@@ -8938,6 +9029,20 @@ const drinkAssets = [
   'assets/drinks/sex_on_beach.png', 'assets/drinks/tequila_sunrise.png', 'assets/drinks/whiskey_sour.png'
 ];
 
+class RecipeCardData {
+  const RecipeCardData(this.status, this.ingredientName, this.alcoholPercent);
+  final RecipeAvailability status;
+  final String? ingredientName;
+  final double alcoholPercent;
+
+  factory RecipeCardData.fromStore(MachineStore store, Recipe recipe) {
+    final status = store.availabilityFor(recipe);
+    return RecipeCardData(status,
+        status == RecipeAvailability.available ? null : store.availabilityIngredientName(recipe),
+        store.recipeAlcoholPercent(recipe));
+  }
+}
+
 class RecipeCard extends StatelessWidget {
   const RecipeCard({
     super.key,
@@ -8945,22 +9050,25 @@ class RecipeCard extends StatelessWidget {
     required this.recipe,
     required this.index,
     required this.onOpenRecipe,
+    this.data,
   });
 
   final MachineStore store;
   final Recipe recipe;
   final int index;
   final void Function(Recipe recipe, String fallbackAsset) onOpenRecipe;
+  final RecipeCardData? data;
 
   @override
   Widget build(BuildContext context) {
     final image = recipe.imagePath ?? drinkAssets[index % drinkAssets.length];
-    final status = store.availabilityFor(recipe);
-    final ingredientName = store.availabilityIngredientName(recipe);
+    final metrics = data ?? RecipeCardData.fromStore(store, recipe);
+    final status = metrics.status;
+    final ingredientName = metrics.ingredientName;
     final unavailable = status == RecipeAvailability.unavailable;
     final uncalibrated = status == RecipeAvailability.uncalibrated;
     final low = status == RecipeAvailability.low;
-    final alcoholPercent = store.recipeAlcoholPercent(recipe);
+    final alcoholPercent = metrics.alcoholPercent;
 
     return Material(
       color: store.appColors.cardColor,
@@ -8971,7 +9079,7 @@ class RecipeCard extends StatelessWidget {
           width: store.appColors.visualStyle == AppVisualStyle.neon ? 1.4 : 1,
         ),
       ),
-      clipBehavior: Clip.antiAlias,
+      clipBehavior: Clip.hardEdge,
       child: DeliberateTap(
         onTap: () => onOpenRecipe(
           recipe,
@@ -8983,8 +9091,9 @@ class RecipeCard extends StatelessWidget {
               child: cocktailImage(
                 image,
                 fallbackAsset: drinkAssets[index % drinkAssets.length],
-                decodeWidth: 400,
+                decodeWidth: 320,
                 preview: true,
+                store: store,
               ),
             ),
             const Positioned.fill(
@@ -9017,13 +9126,7 @@ class RecipeCard extends StatelessWidget {
                           ? store.appColors.errorColor
                           : store.appColors.warningColor,
                       borderRadius: BorderRadius.circular(7),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x66000000),
-                          blurRadius: 7,
-                          offset: Offset(0, 2),
-                        ),
-                      ],
+
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,

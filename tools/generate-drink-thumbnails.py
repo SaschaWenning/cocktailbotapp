@@ -16,8 +16,8 @@ for path in sorted(source.rglob("*")):
     output.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(path) as image:
         image = ImageOps.exif_transpose(image).convert("RGBA")
-        image.thumbnail((400, 400), Image.Resampling.LANCZOS)
-        image.save(output, "WEBP", quality=80, method=6)
+        image.thumbnail((320, 320), Image.Resampling.LANCZOS)
+        image.save(output, "WEBP", quality=78, method=6)
     mapping[path.relative_to(root).as_posix()] = output.relative_to(root).as_posix()
     original_bytes += path.stat().st_size
     preview_bytes += output.stat().st_size

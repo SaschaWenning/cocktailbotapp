@@ -36,6 +36,7 @@ import threading
 import tempfile
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -2164,6 +2165,9 @@ def create_app(controller: PumpController, web_root: Path) -> Flask:
     network_access = NetworkAccessManager()
     rental_access = RentalAccessManager()
     usb_image_cache: dict[str, Path] = {}
+    image_preview_cache: OrderedDict[bytes, bytes] = OrderedDict()
+    image_preview_cache_bytes = 0
+    image_preview_lock = threading.Lock()
 
     def usb_scan_roots() -> list[Path]:
         user_name = os.getenv("USER", "pi").strip() or "pi"
@@ -2930,40 +2934,53 @@ def create_app(controller: PumpController, web_root: Path) -> Flask:
 
     @app.post("/api/images/optimize")
     def api_optimize_uploaded_image():
-        """Optimize an image selected with Chromium's native file chooser.
-
-        The browser cannot expose an arbitrary Linux path to Flutter Web, so
-        the selected file is posted as raw bytes. Keep this endpoint local and
-        deliberately small: it accepts images only, limits payload size and
-        returns an EXIF-corrected, resized JPEG.
-        """
+        nonlocal image_preview_cache_bytes
         raw = request.get_data(cache=False, as_text=False)
         if not raw:
             return jsonify(ok=False, error="Leere Bilddatei"), 400
         if len(raw) > 25 * 1024 * 1024:
             return jsonify(ok=False, error="Bild ist größer als 25 MB"), 413
+        preview = request.args.get("preview") == "1"
+        key = hashlib.sha256(raw).digest() if preview else None
+        if preview:
+            with image_preview_lock:
+                cached = image_preview_cache.get(key)
+                if cached is not None:
+                    image_preview_cache.move_to_end(key)
+                    return send_file(io.BytesIO(cached), mimetype="image/jpeg", max_age=0)
         try:
-            image = Image.open(io.BytesIO(raw))
-            image = ImageOps.exif_transpose(image)
-            if image.mode not in ("RGB", "L"):
-                background = Image.new("RGB", image.size, (10, 10, 10))
-                if "A" in image.getbands():
-                    background.paste(image.convert("RGBA"), mask=image.getchannel("A"))
-                    image = background
-                else:
+            with Image.open(io.BytesIO(raw)) as source:
+                if preview:
+                    source.draft("RGB", (320, 320))
+                image = ImageOps.exif_transpose(source)
+                if image.mode not in ("RGB", "L"):
+                    background = Image.new("RGB", image.size, (10, 10, 10))
+                    if "A" in image.getbands():
+                        background.paste(image.convert("RGBA"), mask=image.getchannel("A"))
+                        image = background
+                    else:
+                        image = image.convert("RGB")
+                elif image.mode == "L":
                     image = image.convert("RGB")
-            elif image.mode == "L":
-                image = image.convert("RGB")
-            image.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
-            out = io.BytesIO()
-            image.save(out, format="JPEG", quality=88, optimize=True)
-            out.seek(0)
-            return send_file(
-                out,
-                mimetype="image/jpeg",
-                download_name="cocktail-image.jpg",
-                max_age=0,
-            )
+                image.thumbnail((320, 320) if preview else (1200, 1200), Image.Resampling.LANCZOS)
+                out = io.BytesIO()
+                image.save(out, format="JPEG", quality=76 if preview else 88, optimize=not preview)
+                payload = out.getvalue()
+            if preview:
+                with image_preview_lock:
+                    # Concurrent requests for the same source must not count twice.
+                    old = image_preview_cache.pop(key, None)
+                    if old is not None:
+                        image_preview_cache_bytes -= len(old)
+                    while image_preview_cache and (
+                            len(image_preview_cache) >= 96 or
+                            image_preview_cache_bytes + len(payload) > 8 * 1024 * 1024):
+                        _, removed = image_preview_cache.popitem(last=False)
+                        image_preview_cache_bytes -= len(removed)
+                    image_preview_cache[key] = payload
+                    image_preview_cache_bytes += len(payload)
+            return send_file(io.BytesIO(payload), mimetype="image/jpeg",
+                download_name="cocktail-preview.jpg" if preview else "cocktail-image.jpg", max_age=0)
         except Exception as exc:
             return jsonify(ok=False, error=f"Bild konnte nicht verarbeitet werden: {exc}"), 400
 

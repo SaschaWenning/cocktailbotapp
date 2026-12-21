@@ -18,6 +18,7 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
   bool _recentTouch = false;
   bool _scrolling = false;
   bool _afterScroll = false;
+  final _activeTouches = <int>{};
 
   void _observe(PointerEvent event) {
     if (event.kind != PointerDeviceKind.touch &&
@@ -29,13 +30,22 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
         GestureBinding.instance.cancelPointer(event.pointer);
       return;
     }
-    _recentTouch = true;
-    _mouseDelay?.cancel();
-    _mouseDelay = Timer(const Duration(milliseconds: 600), () {
-      _recentTouch = false;
-    });
-    if (event is PointerDownEvent && (_scrolling || _afterScroll)) {
-      GestureBinding.instance.cancelPointer(event.pointer);
+    if (event is PointerDownEvent) {
+      _activeTouches.add(event.pointer);
+      _recentTouch = true;
+      _mouseDelay?.cancel();
+      if (_scrolling || _afterScroll)
+        GestureBinding.instance.cancelPointer(event.pointer);
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      // cancelPointer creates a synthetic cancel event; ignore unknown IDs.
+      if (!_activeTouches.remove(event.pointer)) return;
+      if (_activeTouches.isEmpty) {
+        _mouseDelay?.cancel();
+        _mouseDelay = Timer(
+          const Duration(milliseconds: 600),
+          () => _recentTouch = false,
+        );
+      }
     }
   }
 
