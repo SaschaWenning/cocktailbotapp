@@ -765,10 +765,10 @@ LABWC
 
   # Update/install also repairs mouse-emulated touch. Run as the desktop user
   # so atomic replacements and backups retain the correct ownership.
-  if [[ -f /usr/lib/xorg/modules/input/libinput_drv.so ]]; then
-    python3 "$SOURCE_DIR/tools/configure-touch.py" --x11 \
+  if [[ -f /etc/X11/xorg.conf.d/99-cocktailbot-touch.conf ]]; then
+    python3 "$SOURCE_DIR/tools/configure-touch.py" --restore-x11 \
       --config /etc/X11/xorg.conf.d/99-cocktailbot-touch.conf \
-      || warn "X11-Touch-Konfiguration konnte nicht angepasst werden."
+      || warn "X11-Touch-Regel konnte nicht zurückgenommen werden."
   fi
   if command -v labwc >/dev/null 2>&1 || [[ -d /etc/xdg/labwc ]]; then
     log "Konfiguriere native Touchbedienung für labwc"

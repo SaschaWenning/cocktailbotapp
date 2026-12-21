@@ -13,13 +13,3 @@ cocktailbot_browser_platform() {
   fi
 }
 
-# XInput IDs are assigned anew at login. Never hard-code id=6 or interpret
-# every slave pointer (including real mice and HDMI devices) as a touchscreen.
-cocktailbot_x11_touch_id() {
-  [[ "$(cocktailbot_browser_platform)" == x11 ]] || return 0
-  command -v xinput >/dev/null 2>&1 || return 0
-  local device_id
-  device_id="$(xinput list --id-only 'QDtech MPI7003' 2>/dev/null)" || return 0
-  [[ "$device_id" =~ ^[0-9]+$ ]] && printf '%s\n' "$device_id"
-  return 0
-}

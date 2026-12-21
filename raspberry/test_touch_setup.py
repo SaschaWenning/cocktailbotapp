@@ -144,36 +144,35 @@ class TouchSetupTests(unittest.TestCase):
                     env=environment, capture_output=True, text=True, check=True)
                 self.assertEqual(result.stdout.strip(), expected)
 
-    def test_x11_rule_only_matches_touch_panel_and_preserves_backup(self):
+    def test_x11_rollback_disables_only_our_rule_and_is_idempotent(self):
         config = self.folder / "xorg/99-cocktailbot-touch.conf"
         config.parent.mkdir()
-        config.write_bytes(b"# original custom rule\n")
-        self.assertTrue(touch.configure_x11(config))
-        result = config.read_text()
-        self.assertIn('MatchProduct "QDtech MPI7003"', result)
-        self.assertIn('MatchIsTouchscreen "on"', result)
-        self.assertIn('Driver "libinput"', result)
-        self.assertNotIn('CalibrationMatrix', result)
-        self.assertFalse(touch.configure_x11(config))
-        self.assertEqual(config.with_name(config.name + '.cocktailbot-touch.bak').read_bytes(),
-                         b"# original custom rule\n")
+        managed = b"# Managed by CocktailBot; native XInput2 touch for this panel only.\nSection test\n"
+        config.write_bytes(managed)
+        self.assertTrue(touch.restore_x11(config))
+        self.assertFalse(config.exists())
+        self.assertEqual(config.with_name(config.name + '.disabled-2.8.7').read_bytes(), managed)
+        self.assertFalse(touch.restore_x11(config))
 
-    def test_x11_browser_id_is_dynamic_and_never_used_for_wayland(self):
-        bash = Path("C:/Program Files/Git/bin/bash.exe") if os.name == "nt" else shutil.which("bash")
-        if not bash or not Path(bash).exists():
-            self.skipTest("bash unavailable")
-        for session, value, expected in [('x11', '6', '6'), ('x11', '17', '17'),
-                                         ('x11', 'bad', ''), ('x11', '6\\n17', ''),
-                                         ('wayland', '6', '')]:
-            result = subprocess.run([str(bash), '-c',
-                'source "$1"; '
-                'XDG_SESSION_TYPE="$2"; DISPLAY=:0; '
-                '[[ "$2" == wayland ]] && WAYLAND_DISPLAY=wayland-0; '
-                'xinput() { printf "%b\\n" "$TEST_TOUCH_ID"; }; cocktailbot_x11_touch_id',
-                'touch-test', (ROOT / 'raspberry/kiosk-input.sh').as_posix(), session],
-                env={**os.environ, 'TEST_TOUCH_ID': value},
-                capture_output=True, text=True, check=True)
-            self.assertEqual(result.stdout.strip(), expected)
+    def test_x11_rollback_restores_first_user_backup(self):
+        config = self.folder / "xorg.conf"
+        config.write_bytes(b"# Managed by CocktailBot; native XInput2 touch for this panel only.\n")
+        backup = config.with_name(config.name + '.cocktailbot-touch.bak')
+        backup.write_bytes(b"# previous user config\n")
+        self.assertTrue(touch.restore_x11(config))
+        self.assertEqual(config.read_bytes(), backup.read_bytes())
+        self.assertFalse(touch.restore_x11(config))
+
+    def test_x11_rollback_preserves_unrelated_configuration(self):
+        config = self.folder / "xorg.conf"
+        config.write_bytes(b"# unrelated user config\n")
+        self.assertFalse(touch.restore_x11(config))
+        self.assertEqual(config.read_bytes(), b"# unrelated user config\n")
+
+    def test_kiosk_does_not_force_xinput_device_ids(self):
+        source = (ROOT / 'raspberry/start-kiosk.sh').read_text(encoding='utf-8')
+        self.assertNotIn('--touch-devices=', source)
+        self.assertNotIn('TOUCH_DEVICE_ARGS', source)
 
 
 if __name__ == "__main__":

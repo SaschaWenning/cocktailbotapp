@@ -87,11 +87,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--defaults", action="append", type=Path)
-    parser.add_argument("--x11", action="store_true")
+    parser.add_argument("--restore-x11", action="store_true")
     args = parser.parse_args()
-    if args.x11:
-        configure_x11(args.config)
-        print("CocktailBot Touch: X11-libinput-Regel für QDtech MPI7003 eingerichtet (nach Neustart).")
+    if args.restore_x11:
+        restore_x11(args.config)
+        print("CocktailBot Touch: X11-Standarderkennung wiederhergestellt (nach Neustart).")
         return 0
     try:
         changed = configure(args.config, args.defaults or [Path("/etc/xdg/labwc/rc.xml")])
@@ -103,29 +103,26 @@ def main():
     return 0
 
 
-def configure_x11(config):
-    # A separate, narrowly matched rule preserves existing calibration/rotation
-    # options in other files and does not change ordinary mice or the desktop.
-    updated = b'''# Managed by CocktailBot; native XInput2 touch for this panel only.
-Section "InputClass"
-    Identifier "CocktailBot QDtech native touch"
-    MatchProduct "QDtech MPI7003"
-    MatchIsTouchscreen "on"
-    MatchDevicePath "/dev/input/event*"
-    Driver "libinput"
-EndSection
-'''
-    if config.exists() and config.read_bytes() == updated:
+def restore_x11(config):
+    # Only undo the specific rule introduced in 2.8.7. Preserve an earlier
+    # user-owned file from its first backup, and leave all other files alone.
+    if not config.is_file():
         return False
-    config.parent.mkdir(parents=True, exist_ok=True)
+    original = config.read_bytes()
+    if not original.startswith(b"# Managed by CocktailBot; native XInput2 touch for this panel only."):
+        return False
     backup = config.with_name(config.name + ".cocktailbot-touch.bak")
-    if config.exists() and not backup.exists():
-        with backup.open("xb") as stream:
-            stream.write(config.read_bytes())
+    disabled = config.with_name(config.name + ".disabled-2.8.7")
+    if not disabled.exists():
+        with disabled.open("xb") as stream:
+            stream.write(original)
+    if not backup.is_file():
+        config.unlink()
+        return True
     fd, temporary = tempfile.mkstemp(prefix=".cocktailbot-touch-", dir=config.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
-            stream.write(updated)
+            stream.write(backup.read_bytes())
         os.chmod(temporary, 0o644)
         os.replace(temporary, config)
     finally:
