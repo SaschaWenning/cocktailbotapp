@@ -87,7 +87,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--defaults", action="append", type=Path)
+    parser.add_argument("--x11", action="store_true")
     args = parser.parse_args()
+    if args.x11:
+        configure_x11(args.config)
+        print("CocktailBot Touch: X11-libinput-Regel für QDtech MPI7003 eingerichtet (nach Neustart).")
+        return 0
     try:
         changed = configure(args.config, args.defaults or [Path("/etc/xdg/labwc/rc.xml")])
     except Exception as error:
@@ -96,6 +101,37 @@ def main():
     print("CocktailBot Touch: native labwc-Touchbedienung "
           + ("eingerichtet (aktiv nach Neustart)." if changed else "bereits eingerichtet."))
     return 0
+
+
+def configure_x11(config):
+    # A separate, narrowly matched rule preserves existing calibration/rotation
+    # options in other files and does not change ordinary mice or the desktop.
+    updated = b'''# Managed by CocktailBot; native XInput2 touch for this panel only.
+Section "InputClass"
+    Identifier "CocktailBot QDtech native touch"
+    MatchProduct "QDtech MPI7003"
+    MatchIsTouchscreen "on"
+    MatchDevicePath "/dev/input/event*"
+    Driver "libinput"
+EndSection
+'''
+    if config.exists() and config.read_bytes() == updated:
+        return False
+    config.parent.mkdir(parents=True, exist_ok=True)
+    backup = config.with_name(config.name + ".cocktailbot-touch.bak")
+    if config.exists() and not backup.exists():
+        with backup.open("xb") as stream:
+            stream.write(config.read_bytes())
+    fd, temporary = tempfile.mkstemp(prefix=".cocktailbot-touch-", dir=config.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(updated)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, config)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return True
 
 
 if __name__ == "__main__":

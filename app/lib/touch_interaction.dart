@@ -19,6 +19,7 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
   bool _scrolling = false;
   bool _afterScroll = false;
   final _activeTouches = <int>{};
+  final _scrollVetoes = <int, _ScrollTapVeto>{};
 
   void _observe(PointerEvent event) {
     if (event.kind != PointerDeviceKind.touch &&
@@ -34,9 +35,33 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
       _activeTouches.add(event.pointer);
       _recentTouch = true;
       _mouseDelay?.cancel();
-      if (_scrolling || _afterScroll)
-        GestureBinding.instance.cancelPointer(event.pointer);
+      // Never cancel a fresh finger down during inertia/cooldown: it may be
+      // the start of the reverse drag. Guard actions, not the scroll pointer.
+      if (_scrolling || _afterScroll) {
+        final veto = _ScrollTapVeto(event.position);
+        veto.entry = GestureBinding.instance.gestureArena.add(
+          event.pointer,
+          veto,
+        );
+        _scrollVetoes[event.pointer] = veto;
+      }
+    } else if (event is PointerMoveEvent) {
+      final veto = _scrollVetoes[event.pointer];
+      if (veto != null && (event.position - veto.origin).distance > 10) {
+        veto.entry.resolve(GestureDisposition.rejected);
+        _scrollVetoes.remove(event.pointer);
+      }
     } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      // Listener dispatch precedes recognizers' pointer-router callbacks. Veto
+      // only a stationary post-scroll tap, before any nested button sees up.
+      _scrollVetoes
+          .remove(event.pointer)
+          ?.entry
+          .resolve(
+            event is PointerUpEvent
+                ? GestureDisposition.accepted
+                : GestureDisposition.rejected,
+          );
       // cancelPointer creates a synthetic cancel event; ignore unknown IDs.
       if (!_activeTouches.remove(event.pointer)) return;
       if (_activeTouches.isEmpty) {
@@ -76,6 +101,9 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
   void dispose() {
     _mouseDelay?.cancel();
     _scrollDelay?.cancel();
+    for (final veto in _scrollVetoes.values) {
+      veto.entry.resolve(GestureDisposition.rejected);
+    }
     super.dispose();
   }
 
@@ -95,6 +123,16 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
   );
 }
 
+class _ScrollTapVeto implements GestureArenaMember {
+  _ScrollTapVeto(this.origin);
+  final Offset origin;
+  late final GestureArenaEntry entry;
+  @override
+  void acceptGesture(int pointer) {}
+  @override
+  void rejectGesture(int pointer) {}
+}
+
 class _TouchInteractionData extends InheritedWidget {
   const _TouchInteractionData({required this.state, required super.child});
   final _TouchInteractionScopeState state;
@@ -110,10 +148,12 @@ class DeliberateTap extends StatefulWidget {
     required this.onTap,
     required this.child,
     this.label,
+    this.activationDelay = Duration.zero,
   });
   final VoidCallback? onTap;
   final Widget child;
   final String? label;
+  final Duration activationDelay;
 
   @override
   State<DeliberateTap> createState() => _DeliberateTapState();
@@ -125,6 +165,30 @@ class _DeliberateTapState extends State<DeliberateTap> {
   bool _valid = false;
   bool _released = false;
   VoidCallback? _action;
+  Timer? _entryTimer;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ready = widget.activationDelay == Duration.zero;
+    if (!_ready)
+      _entryTimer = Timer(widget.activationDelay, () => _ready = true);
+  }
+
+  @override
+  void dispose() {
+    _entryTimer?.cancel();
+    super.dispose();
+  }
+
+  bool get _blocked {
+    final scope = context
+        .getInheritedWidgetOfExactType<_TouchInteractionData>();
+    return !_ready ||
+        scope?.state._scrolling == true ||
+        scope?.state._afterScroll == true;
+  }
 
   void _down(PointerDownEvent event) {
     if (_pointer != null) {
@@ -139,6 +203,7 @@ class _DeliberateTapState extends State<DeliberateTap> {
     _released = false;
     _valid =
         widget.onTap != null &&
+        !_blocked &&
         !(event.kind == PointerDeviceKind.mouse &&
             scope?.state._recentTouch == true);
   }
@@ -170,7 +235,11 @@ class _DeliberateTapState extends State<DeliberateTap> {
   Widget build(BuildContext context) => Semantics(
     button: true,
     label: widget.label,
-    onTap: widget.onTap,
+    onTap: widget.onTap == null
+        ? null
+        : () {
+            if (!_blocked) widget.onTap?.call();
+          },
     child: Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _down,
@@ -184,12 +253,38 @@ class _DeliberateTapState extends State<DeliberateTap> {
         onTap: widget.onTap == null
             ? null
             : () {
-                final action = _released && _valid ? _action : null;
+                final action = _released && _valid && !_blocked
+                    ? _action
+                    : null;
                 _cancel();
                 action?.call();
               },
         child: widget.child,
       ),
     ),
+  );
+}
+
+/// A normal styled button whose nested recognizer cannot bypass the strict tap
+/// guard. Every activation must start and finish here after the entry delay.
+class GuardedAction extends StatelessWidget {
+  const GuardedAction({
+    super.key,
+    required this.onTap,
+    required this.child,
+    this.activationDelay = Duration.zero,
+    this.label,
+  });
+  final VoidCallback? onTap;
+  final Widget child;
+  final Duration activationDelay;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) => DeliberateTap(
+    onTap: onTap,
+    activationDelay: activationDelay,
+    label: label,
+    child: ExcludeSemantics(child: AbsorbPointer(child: child)),
   );
 }

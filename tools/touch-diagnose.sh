@@ -11,6 +11,15 @@ printf '\nTouch- und Eingabegeraete\n'
 grep -E 'Name=|Handlers=' /proc/bus/input/devices 2>/dev/null || true
 printf '\nChromium\n'
 chromium --version 2>/dev/null || chromium-browser --version 2>/dev/null || true
+printf '\nX11-Touchgeraet und Eingabeklassen\n'
+if command -v xinput >/dev/null 2>&1 && pgrep -x Xorg >/dev/null 2>&1; then
+  DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
+    xinput list --long 'QDtech MPI7003' 2>/dev/null || true
+  DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
+    xinput list-props 'QDtech MPI7003' 2>/dev/null || true
+fi
+printf '\nX11-Regel\n'
+cat /etc/X11/xorg.conf.d/99-cocktailbot-touch.conf 2>/dev/null || true
 printf '\nlabwc-Touchkonfiguration\n'
 python3 - <<'PY'
 from pathlib import Path

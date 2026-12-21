@@ -129,7 +129,7 @@ install_packages() {
   apt-get install -y \
     ca-certificates curl git rsync unzip xz-utils zip libglu1-mesa gpiod sudo \
     python3 python3-venv python3-pip python3-serial python3-cryptography python3-dev build-essential swig \
-    x11-xserver-utils unclutter util-linux onboard dbus-x11 dconf-cli
+    x11-xserver-utils xinput xserver-xorg-input-libinput unclutter util-linux onboard dbus-x11 dconf-cli
 
   # Pi-5-kompatible RPi.GPIO-Nachbildung mit derselben API wie die alte Software.
   if apt-cache show python3-rpi-lgpio >/dev/null 2>&1; then
@@ -765,6 +765,11 @@ LABWC
 
   # Update/install also repairs mouse-emulated touch. Run as the desktop user
   # so atomic replacements and backups retain the correct ownership.
+  if [[ -f /usr/lib/xorg/modules/input/libinput_drv.so ]]; then
+    python3 "$SOURCE_DIR/tools/configure-touch.py" --x11 \
+      --config /etc/X11/xorg.conf.d/99-cocktailbot-touch.conf \
+      || warn "X11-Touch-Konfiguration konnte nicht angepasst werden."
+  fi
   if command -v labwc >/dev/null 2>&1 || [[ -d /etc/xdg/labwc ]]; then
     log "Konfiguriere native Touchbedienung für labwc"
     run_as_user python3 "$SOURCE_DIR/tools/configure-touch.py" \

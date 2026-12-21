@@ -9227,6 +9227,7 @@ class RecipeDetailPage extends StatefulWidget {
 
 class _RecipeDetailPageState extends State<RecipeDetailPage> {
   bool working = false;
+  bool _confirming = false;
   late double selectedSizeMl;
   late double selectedAlcoholPercent;
 
@@ -9310,15 +9311,18 @@ class _RecipeDetailPageState extends State<RecipeDetailPage> {
     );
 
     Widget prepareButton() {
+      final VoidCallback? action = working || unavailable || uncalibrated
+          ? null : _confirmPreparation;
       return SizedBox(
         width: double.infinity,
         height: 50,
-        child: FilledButton.icon(
-          onPressed: working || unavailable || uncalibrated
-              ? null
-              : widget.store.paypalPaymentEnabled
-                  ? _startPayment
-                  : _make,
+        child: GuardedAction(
+          key: const ValueKey('recipe-prepare-guard'),
+          activationDelay: const Duration(milliseconds: 700),
+          label: tr('Zubereitung starten'),
+          onTap: action,
+          child: FilledButton.icon(
+          onPressed: action,
           icon: working
               ? const SizedBox.square(
                   dimension: 18,
@@ -9339,6 +9343,7 @@ class _RecipeDetailPageState extends State<RecipeDetailPage> {
                     : '${selectedSizeMl.toStringAsFixed(0)} ml ${tr('zubereiten')}',
             style: const TextStyle(fontWeight: FontWeight.w800),
           ),
+        ),
         ),
       );
     }
@@ -9742,6 +9747,42 @@ class _RecipeDetailPageState extends State<RecipeDetailPage> {
             )
           : content,
     );
+  }
+
+  Future<void> _confirmPreparation() async {
+    if (working || _confirming) return;
+    _confirming = true;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(tr('Zubereitung starten')),
+          content: Text('${widget.store.displayRecipeName(widget.recipe)}'
+              ' · ${selectedSizeMl.toStringAsFixed(0)} ml'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(tr('Abbrechen'))),
+            GuardedAction(
+              key: const ValueKey('recipe-confirm-prepare'),
+              activationDelay: const Duration(milliseconds: 700),
+              label: tr('Zubereitung starten'),
+              onTap: () => Navigator.pop(dialogContext, true),
+              child: FilledButton(onPressed: () {},
+                child: Text(tr('Zubereitung starten'))),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      if (widget.store.paypalPaymentEnabled) {
+        await _startPayment();
+      } else {
+        await _make();
+      }
+    } finally {
+      _confirming = false;
+    }
   }
 
   Future<void> _startPayment() async {

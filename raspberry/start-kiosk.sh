@@ -108,8 +108,15 @@ echo "CocktailBot Touch: Chromium-Plattform $BROWSER_PLATFORM"
 
 while [[ ! -f "$STOP_FILE" ]]; do
   CACHE_BUSTER="$(date +%s%N)"
+  TOUCH_DEVICE_ARGS=()
+  TOUCH_DEVICE_ID="$(cocktailbot_x11_touch_id)"
+  if [[ -n "$TOUCH_DEVICE_ID" ]]; then
+    TOUCH_DEVICE_ARGS=("--touch-devices=$TOUCH_DEVICE_ID")
+    echo "CocktailBot Touch: X11 QDtech MPI7003 als Touchscreen, aktuelle ID $TOUCH_DEVICE_ID"
+  fi
   "$BROWSER" \
     "${BROWSER_PLATFORM_ARGS[@]}" \
+    "${TOUCH_DEVICE_ARGS[@]}" \
     --kiosk \
     --no-first-run \
     --no-default-browser-check \
