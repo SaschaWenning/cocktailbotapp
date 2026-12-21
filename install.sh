@@ -360,6 +360,7 @@ install_runtime() {
   install -o root -g root -m 0755 "$SOURCE_DIR/raspberry/update_state.py" /usr/local/libexec/cocktailbot-update-state
   rm -f "$RUNTIME_DIR/pump-safety-high.sh"
   install -m 0755 "$SOURCE_DIR/raspberry/start-kiosk.sh" "$RUNTIME_DIR/start-kiosk.sh"
+  install -m 0644 "$SOURCE_DIR/raspberry/kiosk-input.sh" "$RUNTIME_DIR/kiosk-input.sh"
   install -m 0755 "$SOURCE_DIR/raspberry/start-onboard.sh" "$RUNTIME_DIR/start-onboard.sh"
   install -m 0644 "$SOURCE_DIR/raspberry/requirements.txt" "$RUNTIME_DIR/requirements.txt"
 
@@ -761,6 +762,15 @@ EOF_DESKTOP
 LABWC
   chown "$TARGET_USER:$TARGET_GROUP" "$labwc_file"
   chmod 0644 "$labwc_file"
+
+  # Update/install also repairs mouse-emulated touch. Run as the desktop user
+  # so atomic replacements and backups retain the correct ownership.
+  if command -v labwc >/dev/null 2>&1 || [[ -d /etc/xdg/labwc ]]; then
+    log "Konfiguriere native Touchbedienung für labwc"
+    run_as_user python3 "$SOURCE_DIR/tools/configure-touch.py" \
+      --config "$TARGET_HOME/.config/labwc/rc.xml" \
+      || warn "Touch-Konfiguration konnte nicht angepasst werden. Details stehen oben im Update-Protokoll."
+  fi
 
   if command -v raspi-config >/dev/null 2>&1; then
     # B4 = Desktop mit automatischer Anmeldung. 1 = Bildschirmabschaltung aus.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/kiosk-input.sh"
+
 [[ -f /etc/cocktailbot/kiosk.env ]] && source /etc/cocktailbot/kiosk.env
 URL="${COCKTAILBOT_KIOSK_URL:-http://127.0.0.1:8080}"
 DELAY="${COCKTAILBOT_KIOSK_DELAY_SECONDS:-30}"
@@ -21,6 +23,7 @@ rm -f "$STOP_FILE" 2>/dev/null || true
 # Diese Modeline wurde auf dem realen CocktailBot-Pi-4 mit LCD7C getestet.
 force_x11_1024x600() {
   [[ "$FORCE_X11_1024X600" == "1" ]] || return 0
+  [[ "$(cocktailbot_browser_platform)" == "x11" ]] || return 0
   [[ -n "${DISPLAY:-}" ]] || {
     echo "CocktailBot Display: X11-Custom-Mode angefordert, aber DISPLAY ist nicht gesetzt." >&2
     return 0
@@ -96,9 +99,17 @@ clear_web_cache() {
 
 clear_web_cache
 
+BROWSER_PLATFORM="$(cocktailbot_browser_platform)"
+BROWSER_PLATFORM_ARGS=()
+case "$BROWSER_PLATFORM" in
+  wayland|x11) BROWSER_PLATFORM_ARGS=("--ozone-platform=$BROWSER_PLATFORM") ;;
+esac
+echo "CocktailBot Touch: Chromium-Plattform $BROWSER_PLATFORM"
+
 while [[ ! -f "$STOP_FILE" ]]; do
   CACHE_BUSTER="$(date +%s%N)"
   "$BROWSER" \
+    "${BROWSER_PLATFORM_ARGS[@]}" \
     --kiosk \
     --no-first-run \
     --no-default-browser-check \
