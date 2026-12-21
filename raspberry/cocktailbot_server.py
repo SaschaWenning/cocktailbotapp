@@ -2193,11 +2193,20 @@ def create_app(controller: PumpController, web_root: Path) -> Flask:
             roots.append(resolved)
         return roots
 
-    def scan_usb_images() -> list[dict[str, Any]]:
+    def image_scan_roots(include_local: bool = False) -> list[Path]:
+        roots = usb_scan_roots()
+        if include_local:
+            for name in ("Pictures", "Bilder", "Downloads", "Desktop"):
+                candidate = (Path.home() / name).resolve()
+                if candidate.is_dir() and candidate not in roots:
+                    roots.append(candidate)
+        return roots
+
+    def scan_usb_images(include_local: bool = False) -> list[dict[str, Any]]:
         usb_image_cache.clear()
         results: list[dict[str, Any]] = []
 
-        for root in usb_scan_roots():
+        for root in image_scan_roots(include_local):
             root_parts = len(root.parts)
             try:
                 walker = os.walk(root, followlinks=False)
@@ -2219,7 +2228,8 @@ def create_app(controller: PumpController, web_root: Path) -> Flask:
                         if path.suffix.lower() not in USB_IMAGE_EXTENSIONS:
                             continue
                         try:
-                            if not path.is_file():
+                            path = path.resolve()
+                            if not path.is_relative_to(root) or not path.is_file():
                                 continue
                             size = path.stat().st_size
                         except OSError:
@@ -2958,27 +2968,33 @@ def create_app(controller: PumpController, web_root: Path) -> Flask:
             return jsonify(ok=False, error=f"Bild konnte nicht verarbeitet werden: {exc}"), 400
 
     @app.get("/api/images/usb")
+    @app.get("/api/images/local")
     def api_usb_images():
-        images = scan_usb_images()
+        include_local = request.path == "/api/images/local"
+        images = scan_usb_images(include_local)
         return jsonify(
             ok=True,
             images=images,
             count=len(images),
-            roots=[str(root) for root in usb_scan_roots()],
+            roots=[str(root) for root in image_scan_roots(include_local)],
         )
 
     @app.get("/api/images/usb/file")
+    @app.get("/api/images/local/file")
     def api_usb_image_file():
+        include_local = request.path == "/api/images/local/file"
         token = request.args.get("id", "").strip()
         thumbnail = request.args.get("thumb", "0") in {"1", "true", "True"}
         path = usb_image_cache.get(token)
         if path is None:
             # The server may have restarted after the list was displayed.
-            scan_usb_images()
+            scan_usb_images(include_local)
             path = usb_image_cache.get(token)
         if path is None:
             return jsonify(ok=False, error="USB-Bild nicht gefunden"), 404
         try:
+            if not any(path.resolve().is_relative_to(root) for root in image_scan_roots(include_local)):
+                raise ValueError("Bild liegt außerhalb der freigegebenen Bildordner")
             payload = usb_image_bytes(path, thumbnail=thumbnail)
         except (OSError, ValueError, RuntimeError) as exc:
             return jsonify(ok=False, error=f"Bild konnte nicht gelesen werden: {exc}"), 400

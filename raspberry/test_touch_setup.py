@@ -107,6 +107,20 @@ class TouchSetupTests(unittest.TestCase):
         self.assertEqual(device.getAttribute("mouseEmulation"), "no")
         self.assertEqual(touch.elements(device, "mouseEmulation")[0].firstChild.data, "no")
 
+    def test_raspberry_pi_openbox_compatibility_root_is_supported(self):
+        original = b'''<openbox_config xmlns="http://openbox.org/3.4/rc">
+        <theme><name>PiXnoir</name></theme>
+        <touch deviceName="USB Touch" mouseEmulation="yes"/>
+        </openbox_config>'''
+        result = touch.native_touch_xml(original)
+        root = minidom.parseString(result).documentElement
+        self.assertEqual(root.tagName, "openbox_config")
+        self.assertEqual(root.namespaceURI, "http://openbox.org/3.4/rc")
+        self.assertIn(b"PiXnoir", result)
+        self.assertTrue(all(node.getAttribute("mouseEmulation") == "no"
+                            for node in touch.elements(root, "touch")))
+        self.assertEqual(touch.native_touch_xml(result), result)
+
     def test_browser_uses_the_graphical_session_even_when_display_is_also_set(self):
         bash = Path("C:/Program Files/Git/bin/bash.exe") if os.name == "nt" else shutil.which("bash")
         if not bash or not Path(bash).exists():

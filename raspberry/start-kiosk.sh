@@ -126,7 +126,7 @@ while [[ ! -f "$STOP_FILE" ]]; do
     --touch-events=enabled \
     --autoplay-policy=no-user-gesture-required \
     --user-data-dir="$PROFILE" \
-    "$URL/?v=$CACHE_BUSTER" || true
+    "$URL/?v=$CACHE_BUSTER&touch=1" || true
 
   [[ -f "$STOP_FILE" ]] && break
   clear_web_cache

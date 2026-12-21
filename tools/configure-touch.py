@@ -19,8 +19,8 @@ def elements(parent, name):
 def native_touch_xml(data):
     document = minidom.parseString(data)
     root = document.documentElement
-    if (root.localName or root.tagName) != "labwc_config":
-        raise ValueError("Kein labwc_config-Wurzelelement gefunden")
+    if (root.localName or root.tagName) not in {"labwc_config", "openbox_config"}:
+        raise ValueError("Kein unterstütztes labwc/openbox_config-Wurzelelement gefunden")
     touches = elements(root, "touch")
     has_default = False
     changed = False

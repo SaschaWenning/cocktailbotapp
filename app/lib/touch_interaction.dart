@@ -14,35 +14,73 @@ class TouchInteractionScope extends StatefulWidget {
 
 class _TouchInteractionScopeState extends State<TouchInteractionScope> {
   Timer? _mouseDelay;
+  Timer? _scrollDelay;
   bool _recentTouch = false;
+  bool _scrolling = false;
+  bool _afterScroll = false;
 
   void _observe(PointerEvent event) {
     if (event.kind != PointerDeviceKind.touch &&
         event.kind != PointerDeviceKind.stylus &&
-        event.kind != PointerDeviceKind.invertedStylus)
+        event.kind != PointerDeviceKind.invertedStylus) {
+      if (event is PointerDownEvent &&
+          event.kind == PointerDeviceKind.mouse &&
+          _recentTouch)
+        GestureBinding.instance.cancelPointer(event.pointer);
       return;
+    }
     _recentTouch = true;
     _mouseDelay?.cancel();
     _mouseDelay = Timer(const Duration(milliseconds: 600), () {
       _recentTouch = false;
     });
+    if (event is PointerDownEvent && (_scrolling || _afterScroll)) {
+      GestureBinding.instance.cancelPointer(event.pointer);
+    }
+  }
+
+  bool _observeScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical ||
+        notification.context?.findAncestorWidgetOfExactType<EditableText>() !=
+            null)
+      return false;
+    if ((notification is ScrollStartNotification &&
+            notification.dragDetails != null) ||
+        (notification is ScrollUpdateNotification &&
+            notification.dragDetails != null)) {
+      _scrolling = true;
+      _afterScroll = true;
+      _scrollDelay?.cancel();
+    } else if (notification is ScrollEndNotification && _scrolling) {
+      _scrolling = false;
+      _scrollDelay?.cancel();
+      _scrollDelay = Timer(
+        const Duration(milliseconds: 350),
+        () => _afterScroll = false,
+      );
+    }
+    return false;
   }
 
   @override
   void dispose() {
     _mouseDelay?.cancel();
+    _scrollDelay?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => _TouchInteractionData(
     state: this,
-    child: Listener(
-      onPointerDown: _observe,
-      onPointerMove: _observe,
-      onPointerUp: _observe,
-      onPointerCancel: _observe,
-      child: widget.child,
+    child: NotificationListener<ScrollNotification>(
+      onNotification: _observeScroll,
+      child: Listener(
+        onPointerDown: _observe,
+        onPointerMove: _observe,
+        onPointerUp: _observe,
+        onPointerCancel: _observe,
+        child: widget.child,
+      ),
     ),
   );
 }

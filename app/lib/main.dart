@@ -900,6 +900,11 @@ ThemeData buildTheme(
       ),
     ),
     dividerColor: colors.borderColor,
+    scrollbarTheme: ScrollbarThemeData(
+      thickness: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.hovered) || states.contains(WidgetState.dragged)
+              ? 24 : 16),
+    ),
     chipTheme: base.chipTheme.copyWith(
       backgroundColor: colors.surfaceColor.withValues(alpha: .88),
       selectedColor: accent,
@@ -20834,7 +20839,9 @@ class UsbImagePickerDialog extends StatefulWidget {
 
 class _UsbImagePickerDialogState extends State<UsbImagePickerDialog> {
   late Future<List<UsbImageChoice>> _future;
-  bool _hasUsbRoot = true;
+  final _scroll = ScrollController();
+  String _query = '';
+  UsbImageChoice? _selected;
 
   @override
   void initState() {
@@ -20842,194 +20849,118 @@ class _UsbImagePickerDialogState extends State<UsbImagePickerDialog> {
     _future = _loadImages();
   }
 
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   Future<List<UsbImageChoice>> _loadImages() async {
-    final response = await http
-        .get(widget.store._apiUri('/api/images/usb'))
-        .timeout(const Duration(seconds: 8));
+    final response = await widget.store._client.get(
+      widget.store._apiUri('/api/images/local'),
+      headers: widget.store._apiHeaders(),
+    ).timeout(const Duration(seconds: 8));
     final decoded = jsonDecode(response.body);
-    if (decoded is! Map) throw Exception('Ungültige Serverantwort');
-    final data = Map<String, dynamic>.from(decoded);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception(data['error']?.toString() ?? 'USB-Bilder nicht verfügbar');
+    if (response.statusCode != 200 || decoded is! Map) {
+      throw Exception(decoded is Map ? decoded['error'] : 'Bilder nicht verfügbar');
     }
-    final roots = data['roots'];
-    _hasUsbRoot = roots is List && roots.isNotEmpty;
-    final raw = data['images'];
-    if (raw is! List) return const [];
-    return raw
-        .whereType<Map>()
-        .map((item) => UsbImageChoice.fromJson(Map<String, dynamic>.from(item)))
-        .where((item) => item.id.isNotEmpty)
-        .toList();
+    return ((decoded['images'] as List?) ?? []).whereType<Map>().map(
+      (entry) => UsbImageChoice.fromJson(Map<String, dynamic>.from(entry)),
+    ).where((image) => image.id.isNotEmpty).toList();
   }
 
-  void _reload() {
-    setState(() {
-      _future = _loadImages();
-    });
-  }
+  void _reload() => setState(() {
+    _selected = null;
+    _future = _loadImages();
+  });
 
-  Uri _imageUri(UsbImageChoice image, {bool thumbnail = false}) =>
-      widget.store._apiUri('/api/images/usb/file').replace(
-        queryParameters: {
-          'id': image.id,
-          if (thumbnail) 'thumb': '1',
-        },
-      );
+  Uri _imageUri(UsbImageChoice image) => widget.store._apiUri('/api/images/local/file')
+      .replace(queryParameters: {'id': image.id, 'thumb': '1'});
 
   @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
-      titlePadding: const EdgeInsets.fromLTRB(22, 16, 12, 8),
-      contentPadding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
-      title: Row(
-        children: [
-          const Icon(Icons.usb_rounded),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              tr('USB-Bilder'),
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ),
-          IconButton(
-            tooltip: tr('Neu laden'),
-            onPressed: _reload,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
+  Widget build(BuildContext context) => AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+    title: Row(children: [
+      Expanded(child: Text(tr('Bilder vom Pi / USB'))),
+      IconButton(tooltip: tr('Neu laden'), onPressed: _reload,
+          icon: const Icon(Icons.refresh)),
+    ]),
+    content: SizedBox(width: 880, height: 410, child: Column(children: [
+      TextField(
+        key: const ValueKey('image-picker-search'),
+        decoration: InputDecoration(labelText: tr('Suchen'), prefixIcon: const Icon(Icons.search)),
+        onChanged: (text) {
+          setState(() => _query = text.trim().toLowerCase());
+          if (_scroll.hasClients) _scroll.jumpTo(0);
+        },
       ),
-      content: SizedBox(
-        width: 880,
-        height: 410,
-        child: FutureBuilder<List<UsbImageChoice>>(
-          future: _future,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.hasError) {
-              return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.usb_off_rounded, size: 54),
-                    const SizedBox(height: 12),
-                    Text(
-                      '${tr('Bild konnte nicht geladen werden')}: ${snapshot.error}',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 14),
-                    FilledButton.tonalIcon(
-                      onPressed: _reload,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: Text(tr('Neu laden')),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            final images = snapshot.data ?? const <UsbImageChoice>[];
-            if (images.isEmpty) {
-              return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _hasUsbRoot ? Icons.image_not_supported_outlined : Icons.usb_off_rounded,
-                      size: 58,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      _hasUsbRoot
-                          ? tr('Keine Bilder auf dem USB-Stick gefunden.')
-                          : tr('USB-Stick einstecken und neu laden.'),
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      tr('Unterstützt werden JPG, PNG und WebP.'),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 14),
-                    FilledButton.tonalIcon(
-                      onPressed: _reload,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: Text(tr('Neu laden')),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            return GridView.builder(
+      const SizedBox(height: 8),
+      Expanded(child: FutureBuilder<List<UsbImageChoice>>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(child: Text('${tr('Bild konnte nicht geladen werden')}: ${snapshot.error}'));
+          }
+          final images = (snapshot.data ?? const <UsbImageChoice>[]).where(
+            (image) => '${image.name} ${image.source}'.toLowerCase().contains(_query),
+          ).toList();
+          if (images.isEmpty) {
+            return Center(child: Text(_query.isNotEmpty ? tr('Keine Ergebnisse') :
+              tr('Lege JPG-, PNG- oder WebP-Bilder in Bilder/Pictures, Downloads, Desktop oder auf einen USB-Stick. Tippe danach auf Neu laden.'),
+              textAlign: TextAlign.center));
+          }
+          return LayoutBuilder(builder: (context, bounds) => Scrollbar(
+            controller: _scroll, thumbVisibility: true,
+            child: GridView.builder(
+              key: const ValueKey('image-picker-grid'),
+              controller: _scroll,
               itemCount: images.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 4,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 1.16,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: bounds.maxWidth < 500 ? 2 : 4,
+                crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 1.15,
               ),
               itemBuilder: (context, index) {
                 final image = images[index];
-                return Material(
-                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(14),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => Navigator.pop(context, image),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: Image.network(
-                            _imageUri(image, thumbnail: true).toString(),
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Center(
-                              child: Icon(Icons.broken_image_outlined, size: 40),
-                            ),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                image.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              Text(
-                                image.source,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                final selected = _selected?.id == image.id;
+                return DeliberateTap(
+                  key: ValueKey('image-choice-${image.id}'),
+                  onTap: () => setState(() => _selected = image),
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(width: selected ? 3 : 1,
+                        color: selected ? Theme.of(context).colorScheme.primary : Theme.of(context).dividerColor),
                     ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Expanded(child: Image.network(_imageUri(image).toString(),
+                        headers: widget.store._apiHeaders(), fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const Icon(Icons.image_outlined))),
+                      const SizedBox(height: 4),
+                      Text(image.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      Text(image.source, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall),
+                    ]),
                   ),
                 );
               },
-            );
-          },
-        ),
+            ),
+          ));
+        },
+      )),
+    ])),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen'))),
+      FilledButton(
+        key: const ValueKey('image-picker-confirm'),
+        onPressed: _selected == null ? null : () => Navigator.pop(context, _selected),
+        child: Text(tr('Bild übernehmen')),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('Abbrechen')),
-        ),
-      ],
-    );
-  }
+    ],
+  );
 }
 
 class RecipeEditorPage extends StatefulWidget {
@@ -21096,6 +21027,27 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
     baseVolume.dispose();
     preparationNotes.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickImageFromPi() async {
+    final selection = await showDialog<UsbImageChoice>(
+      context: context, barrierDismissible: false,
+      builder: (_) => UsbImagePickerDialog(store: widget.store),
+    );
+    if (selection == null || !mounted) return;
+    try {
+      final uri = widget.store._apiUri('/api/images/local/file')
+          .replace(queryParameters: {'id': selection.id});
+      final response = await widget.store._client.get(uri,
+          headers: widget.store._apiHeaders()).timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+        throw Exception(tr('Bild konnte nicht geladen werden'));
+      }
+      if (mounted) setState(() => imagePath =
+          'data:image/jpeg;base64,${base64Encode(response.bodyBytes)}');
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    }
   }
 
   Future<void> _pickImageFromFileBrowser() async {
@@ -21227,13 +21179,15 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
+            key: const ValueKey('recipe-image-pi'),
+            onPressed: _pickImageFromPi,
+            icon: const Icon(Icons.photo_library_outlined),
+            label: Text(imagePath == null ? tr('Bild vom Pi / USB auswählen') : tr('Bild ändern (Pi / USB)')),
+          ),
+          TextButton.icon(
             onPressed: _pickImageFromFileBrowser,
-            icon: const Icon(Icons.folder_open_rounded),
-            label: Text(
-              imagePath == null
-                  ? tr('Bild im Dateibrowser auswählen')
-                  : tr('Bild ausgewählt'),
-            ),
+            icon: const Icon(Icons.upload_file),
+            label: Text(tr('Datei vom Tablet / PC auswählen')),
           ),
           const SizedBox(height: 18),
           Row(
