@@ -21,7 +21,9 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
   final _activeTouches = <int>{};
   final _scrollVetoes = <int, _ScrollTapVeto>{};
   final _contactVetoes = <int, _ScrollTapVeto>{};
-  bool _multipleContacts = false;
+  // A rejected contact never becomes valid again, even if its up is late or
+  // missing. It must not keep NEW contacts locked until the device releases it.
+  final _rejectedContacts = <int>{};
 
   void _observe(PointerEvent event) {
     if (event.kind != PointerDeviceKind.touch &&
@@ -38,19 +40,21 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
       _recentTouch = true;
       _mouseDelay?.cancel();
       // QDtech can report a second, distant contact during a one-finger tap.
-      // Keep an arena member for each contact so BOTH controls can be vetoed
-      // before either receives up. Do not cancel raw pointers: their real
-      // up/cancel events are needed to unlock after the last contact ends.
+      // Veto both actions immediately, then cancel their Flutter sequences.
+      // Rejecting an arena entry alone leaves recognizers defunct until the
+      // physical up; a held phantom contact could otherwise stall new input.
       final contactVeto = _ScrollTapVeto(event.position);
       contactVeto.entry = GestureBinding.instance.gestureArena.add(
         event.pointer,
         contactVeto,
       );
       _contactVetoes[event.pointer] = contactVeto;
-      if (_activeTouches.length > 1) _multipleContacts = true;
-      if (_multipleContacts) {
-        for (final veto in _contactVetoes.values.toList()) {
-          veto.entry.resolve(GestureDisposition.accepted);
+      final liveContacts = _activeTouches.difference(_rejectedContacts);
+      if (liveContacts.length > 1) {
+        _rejectedContacts.addAll(liveContacts);
+        for (final pointer in liveContacts) {
+          _contactVetoes[pointer]?.entry.resolve(GestureDisposition.accepted);
+          GestureBinding.instance.cancelPointer(pointer);
         }
       }
       // Never cancel a fresh finger down during inertia/cooldown: it may be
@@ -74,7 +78,7 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
           .remove(event.pointer)
           ?.entry
           .resolve(
-            _multipleContacts
+            _rejectedContacts.contains(event.pointer)
                 ? GestureDisposition.accepted
                 : GestureDisposition.rejected,
           );
@@ -90,8 +94,9 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
           );
       // cancelPointer creates a synthetic cancel event; ignore unknown IDs.
       if (!_activeTouches.remove(event.pointer)) return;
-      if (_activeTouches.isEmpty) {
-        _multipleContacts = false;
+      _recentTouch = true;
+      _rejectedContacts.remove(event.pointer);
+      if (_activeTouches.difference(_rejectedContacts).isEmpty) {
         _mouseDelay?.cancel();
         _mouseDelay = Timer(
           const Duration(milliseconds: 600),
@@ -216,7 +221,6 @@ class _DeliberateTapState extends State<DeliberateTap> {
     final scope = context
         .getInheritedWidgetOfExactType<_TouchInteractionData>();
     return !_ready ||
-        scope?.state._multipleContacts == true ||
         scope?.state._scrolling == true ||
         scope?.state._afterScroll == true;
   }

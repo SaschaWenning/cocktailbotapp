@@ -83,6 +83,39 @@ void main() {
   );
 
   testWidgets(
+    'held phantom contact does not stall new keyboard taps or activate on late up',
+    (tester) async {
+      var text = '';
+      await keyboard(tester, (value) => text = value);
+      final q = find.byKey(const ValueKey('virtual-key-q'));
+      final t = find.byKey(const ValueKey('virtual-key-t'));
+      final first = await tester.startGesture(tester.getCenter(q), pointer: 71);
+      final phantom = await tester.startGesture(
+        tester.getCenter(t),
+        pointer: 72,
+      );
+      await tester.pump();
+      await first.up();
+      await tester.pump();
+      expect(text, '');
+      // The physical phantom remains held, even over the SAME key recognizer.
+      await tester.tap(t);
+      await tester.pump();
+      await tester.tap(q);
+      await tester.pump();
+      expect(text, 'tq');
+      await tester.pump(const Duration(seconds: 10));
+      await phantom.up();
+      await tester.pump();
+      expect(text, 'tq');
+      await tester.tap(q);
+      await tester.pump();
+      expect(text, 'tqq');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'keyboard ignores stale mouse clicks without dropping rapid touch letters',
     (tester) async {
       var text = '';
