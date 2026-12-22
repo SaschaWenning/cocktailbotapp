@@ -53,6 +53,36 @@ void main() {
   }
 
   testWidgets(
+    'recorded QDtech q plus phantom t contact produces no wrong letter and recovers',
+    (tester) async {
+      var text = '';
+      await keyboard(tester, (value) => text = value);
+      final q = find.byKey(const ValueKey('virtual-key-q'));
+      final t = find.byKey(const ValueKey('virtual-key-t'));
+      final first = await tester.startGesture(tester.getCenter(q), pointer: 11);
+      await tester.pump(const Duration(milliseconds: 11));
+      final phantom = await tester.startGesture(
+        tester.getCenter(t),
+        pointer: 12,
+      );
+      await tester.pump(const Duration(milliseconds: 66));
+      await phantom.up();
+      await tester.pump(const Duration(milliseconds: 21));
+      await first.up();
+      await tester.pump();
+      expect(text, '');
+      // Fresh one-finger input must work immediately, with no stuck lock.
+      await tester.tap(q);
+      await tester.pump();
+      expect(text, 'q');
+      await tester.tap(find.byKey(const ValueKey('virtual-key-m')));
+      await tester.pump();
+      expect(text, 'qm');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'keyboard ignores stale mouse clicks without dropping rapid touch letters',
     (tester) async {
       var text = '';

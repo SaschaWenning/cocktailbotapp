@@ -20,6 +20,8 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
   bool _afterScroll = false;
   final _activeTouches = <int>{};
   final _scrollVetoes = <int, _ScrollTapVeto>{};
+  final _contactVetoes = <int, _ScrollTapVeto>{};
+  bool _multipleContacts = false;
 
   void _observe(PointerEvent event) {
     if (event.kind != PointerDeviceKind.touch &&
@@ -35,6 +37,22 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
       _activeTouches.add(event.pointer);
       _recentTouch = true;
       _mouseDelay?.cancel();
+      // QDtech can report a second, distant contact during a one-finger tap.
+      // Keep an arena member for each contact so BOTH controls can be vetoed
+      // before either receives up. Do not cancel raw pointers: their real
+      // up/cancel events are needed to unlock after the last contact ends.
+      final contactVeto = _ScrollTapVeto(event.position);
+      contactVeto.entry = GestureBinding.instance.gestureArena.add(
+        event.pointer,
+        contactVeto,
+      );
+      _contactVetoes[event.pointer] = contactVeto;
+      if (_activeTouches.length > 1) _multipleContacts = true;
+      if (_multipleContacts) {
+        for (final veto in _contactVetoes.values.toList()) {
+          veto.entry.resolve(GestureDisposition.accepted);
+        }
+      }
       // Never cancel a fresh finger down during inertia/cooldown: it may be
       // the start of the reverse drag. Guard actions, not the scroll pointer.
       if (_scrolling || _afterScroll) {
@@ -52,6 +70,14 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
         _scrollVetoes.remove(event.pointer);
       }
     } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _contactVetoes
+          .remove(event.pointer)
+          ?.entry
+          .resolve(
+            _multipleContacts
+                ? GestureDisposition.accepted
+                : GestureDisposition.rejected,
+          );
       // Listener dispatch precedes recognizers' pointer-router callbacks. Veto
       // only a stationary post-scroll tap, before any nested button sees up.
       _scrollVetoes
@@ -65,6 +91,7 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
       // cancelPointer creates a synthetic cancel event; ignore unknown IDs.
       if (!_activeTouches.remove(event.pointer)) return;
       if (_activeTouches.isEmpty) {
+        _multipleContacts = false;
         _mouseDelay?.cancel();
         _mouseDelay = Timer(
           const Duration(milliseconds: 600),
@@ -102,6 +129,9 @@ class _TouchInteractionScopeState extends State<TouchInteractionScope> {
     _mouseDelay?.cancel();
     _scrollDelay?.cancel();
     for (final veto in _scrollVetoes.values) {
+      veto.entry.resolve(GestureDisposition.rejected);
+    }
+    for (final veto in _contactVetoes.values) {
       veto.entry.resolve(GestureDisposition.rejected);
     }
     super.dispose();
@@ -186,6 +216,7 @@ class _DeliberateTapState extends State<DeliberateTap> {
     final scope = context
         .getInheritedWidgetOfExactType<_TouchInteractionData>();
     return !_ready ||
+        scope?.state._multipleContacts == true ||
         scope?.state._scrolling == true ||
         scope?.state._afterScroll == true;
   }

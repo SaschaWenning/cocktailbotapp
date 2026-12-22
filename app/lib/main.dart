@@ -319,6 +319,8 @@ class _CocktailMachineAppState extends State<CocktailMachineApp> {
                   child: CocktailBotVirtualKeyboard(
                     colors: store.appColors,
                     numeric: _activeKeyboardIsNumeric,
+                    multiline: _activeEditable?.widget.maxLines != 1 &&
+                        !_activeKeyboardIsNumeric,
                     shift: _virtualKeyboardShift,
                     value: _virtualKeyboardValue,
                     obscureText: _virtualKeyboardObscure,
@@ -362,10 +364,12 @@ class CocktailBotVirtualKeyboard extends StatelessWidget {
     required this.onDone,
     required this.onClose,
     required this.onShift,
+    this.multiline = false,
   });
 
   final AppColorThemeConfig colors;
   final bool numeric;
+  final bool multiline;
   final bool shift;
   final TextEditingValue value;
   final bool obscureText;
@@ -403,7 +407,8 @@ class CocktailBotVirtualKeyboard extends StatelessWidget {
             ? math.min(560.0, size.width - 28)
             : math.min(980.0, size.width - 28))
         .toDouble();
-    final double popupHeight = math.min(370.0, size.height * .65).toDouble();
+    final double popupHeight = math.min(multiline ? 440.0 : 370.0,
+        size.height * (multiline ? .78 : .65)).toDouble();
 
     return SafeArea(
       top: false,
@@ -463,7 +468,7 @@ class CocktailBotVirtualKeyboard extends StatelessWidget {
                           Padding(
                             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                             child: Container(
-                              height: 58,
+                              height: multiline ? (size.height < 480 ? 90 : 112) : 58,
                               width: double.infinity,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 13,
@@ -498,21 +503,24 @@ class CocktailBotVirtualKeyboard extends StatelessWidget {
                                           ),
                                         ),
                                         const SizedBox(height: 2),
-                                        SingleChildScrollView(
-                                          scrollDirection: Axis.horizontal,
+                                        Expanded(child: SingleChildScrollView(
+                                          key: const ValueKey('keyboard-preview-scroll'),
+                                          scrollDirection: multiline ? Axis.vertical : Axis.horizontal,
                                           reverse: true,
                                           child: Text(
                                             _previewWithCursor,
-                                            maxLines: 1,
+                                            key: const ValueKey('keyboard-preview-text'),
+                                            maxLines: multiline ? null : 1,
+                                            softWrap: multiline,
                                             style: TextStyle(
                                               color: colors.textPrimaryColor,
-                                              fontSize: 22,
-                                              height: 1,
+                                              fontSize: multiline ? (size.height < 480 ? 16 : 18) : 22,
+                                              height: multiline ? 1.2 : 1,
                                               fontWeight: FontWeight.w800,
                                               letterSpacing: .4,
                                             ),
                                           ),
-                                        ),
+                                        )),
                                       ],
                                     ),
                                   ),
@@ -21273,6 +21281,8 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
             controller: preparationNotes,
             minLines: 3,
             maxLines: 6,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
               labelText: tr('Hinweise für die Zubereitung'),
               helperText: tr(
